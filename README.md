@@ -43,6 +43,65 @@ The conversion operated at the data level:
 - modern leaderboard packets (`0x35`/`0x36`) were converted to the legacy leaderboard packet (`0x31`); and
 - legacy client input (`0x00` spawn, `0x10` movement, `0x11` split and `0x15` eject) was parsed and sent to the modern server in its encrypted format.
 
+## The Technical Challenges
+
+The difficult part was not opening a WebSocket. The difficult part was making two incompatible binary protocols look identical to both sides of the connection.
+
+### Version Negotiation and Key Derivation
+
+The proxy did not hard-code the version information. It downloaded `agario.js` and `agario.core.js`, extracted the current client version and protocol version from the obfuscated JavaScript, and sent both values during the connection handshake.
+
+The client version string was converted into an integer using the same compact representation as the game:
+
+```text
+versionInt = major * 10000 + minor * 100 + patch
+```
+
+The server then returned packet `241`. That packet contained a movement key and the server version string. AgarRepacker derived the decryption key by XORing the movement key with the numeric client version:
+
+```text
+decryptionKey = movementKey XOR versionInt
+```
+
+The encryption key was derived separately with a custom MurmurHash2 implementation:
+
+```text
+encryptionKey = MurmurHash2(serverHost + serverVersion, 255)
+```
+
+The hash processes the input in four-byte blocks, mixes each block with the constant `0x5bd1e995`, applies XOR and bit shifts, then performs a final avalanche step. It was used for protocol key derivation, not as a general-purpose encryption algorithm.
+
+### XOR Encryption and Key Rotation
+
+Packets were obfuscated with a rolling 32-bit XOR key. The key was represented as four little-endian bytes and repeated over the packet:
+
+```text
+packet[i] = packet[i] XOR keyBytes[i % 4]
+```
+
+After each encrypted client packet, the key was passed through a custom 32-bit mixing function. That function used integer multiplication, XOR and right shifts to produce the next key. The server response was decrypted before its opcode was read, so the proxy could inspect the packet type and decide how to process it.
+
+This was not modern authenticated encryption. It was a protocol-specific obfuscation scheme, but reproducing the exact byte order, integer arithmetic and key updates was necessary for the connection to work.
+
+### LZ4 Packet Decompression
+
+The newer server wrapped compressed payloads in packet `0xff`. The proxy removed the packet header and used a small LZ4 block decoder implemented in `protocol.js` rather than relying on a compression library.
+
+The decoder follows the standard LZ4 token structure:
+
+- the high four bits describe the number of literal bytes;
+- literal bytes are copied directly to the output;
+- a two-byte little-endian offset points back into the already decoded output; and
+- the low four bits describe the match length, with the LZ4 minimum match length of four bytes.
+
+When either length nibble reaches its extension value, additional bytes are read until the complete length is known. The decoder then copies the referenced sequence, allowing repeated data to be reconstructed from a compact representation. Once decompressed, the inner packet is parsed as a normal world update (`0x10`) or border update (`0x40`).
+
+### Rebuilding Game State
+
+World updates were not forwarded unchanged. The proxy parsed each cell and stored its ID, coordinates, size, color, skin, name and flags in memory. It also tracked the player's cells, leaderboard entries and removed nodes.
+
+The legacy packet was then rebuilt field by field. Flags determined whether color, skin and name data had to be written, and the data types and string encodings expected by protocol 5 were different from those used by the newer protocol. This state reconstruction was the core of the repacking process: without it, the old client could not understand the newer server's representation of the game world.
+
 ## Personal context
 
 Agar.io was more than a game for me. A significant part of my youth and adolescence was shaped by this community, and it was where I learned how to program, reverse engineer software, understand networking and build things that other people could use.
