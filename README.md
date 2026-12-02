@@ -83,6 +83,79 @@ After each encrypted client packet, the key was passed through a custom 32-bit m
 
 This was not modern authenticated encryption. It was a protocol-specific obfuscation scheme, but reproducing the exact byte order, integer arithmetic and key updates was necessary for the connection to work.
 
+### The Original Emscripten XOR Routine
+
+The historical source for this part of the project can still be inspected in the [archived February 2017 `agario.core.js`](https://web.archive.org/web/20170202045247id_/https://agar.io/agario.core.js). The complete XOR routine is present in the generated Emscripten output as `function sc(b,d,e)`:
+
+```js
+function sc(b, d, e) {
+    b = b | 0;
+    d = d | 0;
+    e = e | 0;
+
+    var f = 0;
+    var g = 0;
+    var h = 0;
+    var j = 0;
+
+    j = i;
+    i = i + 16 | 0;
+    h = j;
+    f = c[b + 12 >> 2] | 0;
+
+    if (!f) {
+        i = j;
+        return;
+    }
+
+    if ((a[b + 28 >> 0] | 0) != 0
+            ? (e | 0) > 0 & (a[14204] | 0) != 0
+            : 0) {
+        g = Zg((e | 0) > -1 ? e : -1) | 0;
+        es(g | 0, d | 0, e | 0) | 0;
+
+        b = b + 32 | 0;
+        d = c[b >> 2] | 0;
+        c[h >> 2] = d;
+
+        d = _(d, 1540483477) | 0;
+        d = (_(d >>> 24 ^ d, 1540483477) | 0) ^ 114296087;
+        d = _(d >>> 13 ^ d, 1540483477) | 0;
+        c[b >> 2] = d >>> 15 ^ d;
+
+        if (e) {
+            d = 0;
+            do {
+                b = g + d | 0;
+                a[b >> 0] = a[b >> 0] ^ a[(h + (d & 3)) >> 0];
+                d = d + 1 | 0;
+            } while ((d | 0) != (e | 0));
+        }
+
+        lb(22, c[f >> 2] | 0, g | 0, e | 0) | 0;
+        $g(g);
+        i = j;
+        return;
+    }
+
+    lb(22, c[f >> 2] | 0, d | 0, e | 0) | 0;
+    i = j;
+    return;
+}
+```
+
+The important part of the generated function is the byte loop:
+
+```js
+for (offset = 0; offset < length; offset++) {
+    buffer[offset] ^= keyBytes[offset & 3];
+}
+```
+
+In the Emscripten memory model, `a` is the byte heap, `c` is the 32-bit heap, `g` is the working packet buffer and `h` stores the four key bytes. The routine first copies the packet, derives the next key with the `1540483477` multiplier, XORs every byte against the repeating four-byte key and then passes the transformed buffer to the socket layer through `lb(...)`.
+
+This is the original implementation behind the encryption logic reproduced by AgarRepacker. The project followed the same protocol boundary in reverse: decrypt the modern buffer, interpret its packets, translate the data and rebuild packets that legacy clients could understand.
+
 ### LZ4 Packet Decompression
 
 The newer server wrapped compressed payloads in packet `0xff`. The proxy removed the packet header and used a small LZ4 block decoder implemented in `protocol.js` rather than relying on a compression library.
