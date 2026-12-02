@@ -45,7 +45,7 @@ The conversion operated at the data level:
 
 ## The Technical Challenges
 
-The difficult part was not opening a WebSocket. The difficult part was making two incompatible binary protocols look identical to both sides of the connection.
+The project had to make two incompatible binary protocols look identical to both sides of the connection.
 
 ### Version Negotiation and Key Derivation
 
